@@ -240,9 +240,21 @@ public static class IlGenerator
         }
     }
 
-    // Limit so we don't run into the 16mb limit (see AsmResolver issue #775)
-    private static string Diagnostic(string message) 
-        => message.Length <= 250 ? message : message[..250] + "…";
+    // Collapse high-cardinality per-register/address diagnostic strings so #US stays below the 16 MiB ECMA-335 token limit (AsmResolver issue #775).
+    private static string Diagnostic(string message)
+    {
+        if (message.StartsWith("Unmanaged memory load:", System.StringComparison.Ordinal))
+            return "Unmanaged memory load";
+        if (message.StartsWith("Indirect call:", System.StringComparison.Ordinal))
+            return "Indirect call";
+        if (message.StartsWith("Indirect jump:", System.StringComparison.Ordinal))
+            return "Indirect jump";
+        if (message.StartsWith("Unknown operand:", System.StringComparison.Ordinal))
+            return "Unknown operand";
+        if (message.StartsWith("Store into unknown operand:", System.StringComparison.Ordinal))
+            return "Store into unknown operand";
+        return message.Length <= 250 ? message : message[..250] + "…";
+    }
     
     private static Block? TryResolveJumpTargetBlock(Instruction jumpInstruction, ISILControlFlowGraph cfg)
     {

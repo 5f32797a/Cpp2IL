@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using AsmResolver.DotNet;
 using AsmResolver.DotNet.Signatures;
 using AsmResolver.PE.DotNet.Cil;
@@ -402,5 +403,35 @@ public class PetitBridgeTests
         Assert.That(
             intInsns[^1].OpCode.FlowControl,
             Is.AnyOf(CilFlowControl.Return, CilFlowControl.Throw, CilFlowControl.Branch));
+
+        // Verify volatile register/offset diagnostic strings collapse to constant deduplicable literals (#US 16 MiB guard)
+        var unaligned = new InjectedMethodAnalysisContext(
+            systemObject,
+            "DiagCollapseTest",
+            appContext.SystemTypes.SystemVoidType,
+            ReflectionMethodAttributes.Public | ReflectionMethodAttributes.Static,
+            []);
+        var regRax = new Register(null, "rax");
+        var r0 = new LocalVariable("v123", regRax);
+        unaligned.ControlFlowGraph = new ISILControlFlowGraph([
+            new Instruction(0, OpCode.Move, r0, new MemoryOperand(addend: 0x185311AB8)),
+            new Instruction(1, OpCode.IndirectCall, regRax),
+            new Instruction(2, OpCode.Return)
+        ]);
+        unaligned.AnalysisWarnings = [];
+        var diagDef = new MethodDefinition(
+            "DiagCollapseTest",
+            MethodAttributes.Public | MethodAttributes.Static,
+            MethodSignature.CreateStatic(module.CorLibTypeFactory.Void));
+        typeDef.Methods.Add(diagDef);
+        IlGenerator.GenerateIl(unaligned, diagDef);
+        var diagStrings = Enumerable.Where(diagDef.CilMethodBody!.Instructions, i => i.OpCode == CilOpCodes.Ldstr)
+            .Select(i => i.Operand as string)
+            .ToArray();
+        Assert.Multiple(() =>
+        {
+            Assert.That(diagStrings, Does.Contain("Unmanaged memory load"));
+            Assert.That(diagStrings, Does.Contain("Indirect call"));
+        });
     }
 }
