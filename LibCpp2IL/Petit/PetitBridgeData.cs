@@ -1,7 +1,9 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using LibCpp2IL.BinaryStructures;
 #if NET6_0_OR_GREATER
 using System.Text.Json;
 #endif
@@ -12,6 +14,78 @@ namespace LibCpp2IL.Petit;
 /// Represents a single resolved metadata usage slot inside <c>g_MetadataUsages</c>.
 /// </summary>
 public readonly record struct PetitUsageSlot(ulong SlotVa, uint Kind, uint Index, uint RawVal);
+
+public readonly record struct PetitRgctxRange(int Start, int Count);
+
+public readonly record struct PetitRgctxEntry(int Kind, int Index, int Rank);
+
+public readonly record struct PetitConstrainedRgctxEntry(int TypeIndex, int MethodKind, int MethodIndex);
+
+public sealed class PetitRgctxTable
+{
+    public IReadOnlyDictionary<int, PetitRgctxRange> TypeRanges { get; }
+    public IReadOnlyDictionary<int, PetitRgctxRange> MethodRanges { get; }
+    public PetitRgctxEntry[] Entries { get; }
+    public PetitConstrainedRgctxEntry[] Constrained { get; }
+
+    private readonly ConcurrentDictionary<int, Il2CppRGCTXDefinition[]> _typeCache = new();
+    private readonly ConcurrentDictionary<int, Il2CppRGCTXDefinition[]> _methodCache = new();
+
+    public PetitRgctxTable(
+        IReadOnlyDictionary<int, PetitRgctxRange> typeRanges,
+        IReadOnlyDictionary<int, PetitRgctxRange> methodRanges,
+        PetitRgctxEntry[] entries,
+        PetitConstrainedRgctxEntry[] constrained)
+    {
+        TypeRanges = typeRanges;
+        MethodRanges = methodRanges;
+        Entries = entries;
+        Constrained = constrained;
+    }
+
+    public Il2CppRGCTXDefinition[] GetTypeRgctXs(LibCpp2IlContext owningContext, int typeDefIndex) =>
+        _typeCache.GetOrAdd(typeDefIndex, idx =>
+            TypeRanges.TryGetValue(idx, out var range) ? BuildSlice(owningContext, range) : []);
+
+    public Il2CppRGCTXDefinition[] GetMethodRgctXs(LibCpp2IlContext owningContext, int methodDefIndex) =>
+        _methodCache.GetOrAdd(methodDefIndex, idx =>
+            MethodRanges.TryGetValue(idx, out var range) ? BuildSlice(owningContext, range) : []);
+
+    private Il2CppRGCTXDefinition[] BuildSlice(LibCpp2IlContext owningContext, PetitRgctxRange range)
+    {
+        if (range.Count <= 0 || range.Start < 0 || range.Start + range.Count > Entries.Length)
+            return [];
+
+        var result = new Il2CppRGCTXDefinition[range.Count];
+        for (var i = 0; i < range.Count; i++)
+        {
+            var e = Entries[range.Start + i];
+            if ((Il2CppRGCTXDataType)e.Kind == Il2CppRGCTXDataType.IL2CPP_RGCTX_DATA_CONSTRAINED
+                && e.Index >= 0
+                && e.Index < Constrained.Length)
+            {
+                var c = Constrained[e.Index];
+                result[i] = Il2CppRGCTXDefinition.CreateSynthetic(
+                    owningContext,
+                    Il2CppRGCTXDataType.IL2CPP_RGCTX_DATA_CONSTRAINED,
+                    c.TypeIndex,
+                    arrayRank: 0,
+                    constrainedMethodKind: c.MethodKind,
+                    constrainedMethodIndex: c.MethodIndex);
+            }
+            else
+            {
+                result[i] = Il2CppRGCTXDefinition.CreateSynthetic(
+                    owningContext,
+                    (Il2CppRGCTXDataType)e.Kind,
+                    e.Index,
+                    arrayRank: e.Rank);
+            }
+        }
+
+        return result;
+    }
+}
 
 /// <summary>
 /// Optional runtime struct offset overrides provided by <c>cpp2il_bridge.json</c> for custom IL2CPP layouts.
@@ -69,6 +143,7 @@ public sealed class PetitBridgeData
     public IReadOnlyDictionary<ulong, PetitUsageSlot> UsageSlotsByVa { get; }
     public IReadOnlyDictionary<ulong, int> StringSlotsByVa { get; }
     public IReadOnlyDictionary<uint, ulong[]> MethodInitLists { get; }
+    public PetitRgctxTable? Rgctx { get; }
 
     public PetitBridgeData(
         int schemaVersion,
@@ -81,7 +156,8 @@ public sealed class PetitBridgeData
         PetitClassOffsets classOffsets,
         IReadOnlyDictionary<ulong, PetitUsageSlot> usageSlotsByVa,
         IReadOnlyDictionary<ulong, int> stringSlotsByVa,
-        IReadOnlyDictionary<uint, ulong[]> methodInitLists)
+        IReadOnlyDictionary<uint, ulong[]> methodInitLists,
+        PetitRgctxTable? rgctx = null)
     {
         SchemaVersion = schemaVersion;
         ImageBase = imageBase;
@@ -94,6 +170,7 @@ public sealed class PetitBridgeData
         UsageSlotsByVa = usageSlotsByVa;
         StringSlotsByVa = stringSlotsByVa;
         MethodInitLists = methodInitLists;
+        Rgctx = rgctx;
     }
 
     public bool TryGetUsage(ulong va, out PetitUsageSlot slot) => UsageSlotsByVa.TryGetValue(va, out slot);
@@ -226,6 +303,10 @@ public sealed class PetitBridgeData
             }
         }
 
+        PetitRgctxTable? rgctxTable = null;
+        if (root.TryGetProperty("rgctx", out var rgctxElem) && rgctxElem.ValueKind == JsonValueKind.Object)
+            rgctxTable = ParseRgctx(rgctxElem);
+
         return new PetitBridgeData(
             schemaVersion,
             imageBase,
@@ -237,7 +318,71 @@ public sealed class PetitBridgeData
             PetitClassOffsets.FromDictionary(rawOffsets),
             usageSlots,
             stringSlots,
-            initLists);
+            initLists,
+            rgctxTable);
+    }
+
+    private static PetitRgctxTable ParseRgctx(JsonElement obj)
+    {
+        static Dictionary<int, PetitRgctxRange> ParseRanges(JsonElement parent, string propName)
+        {
+            var dict = new Dictionary<int, PetitRgctxRange>();
+            if (!parent.TryGetProperty(propName, out var rangesElem) || rangesElem.ValueKind != JsonValueKind.Object)
+                return dict;
+            foreach (var prop in rangesElem.EnumerateObject())
+            {
+                if (prop.Value.ValueKind != JsonValueKind.Array || prop.Value.GetArrayLength() < 2)
+                    continue;
+                var ownerId = checked((int)ParseInt64String(prop.Name, propName));
+                var e = prop.Value.EnumerateArray();
+                e.MoveNext();
+                var start = checked((int)ParseInt64(e.Current, $"{propName}.start"));
+                e.MoveNext();
+                var count = checked((int)ParseInt64(e.Current, $"{propName}.count"));
+                dict[ownerId] = new PetitRgctxRange(start, count);
+            }
+            return dict;
+        }
+
+        var typeRanges = ParseRanges(obj, "type_ranges");
+        var methodRanges = ParseRanges(obj, "method_ranges");
+
+        var entriesList = new List<PetitRgctxEntry>();
+        if (obj.TryGetProperty("entries", out var entriesElem) && entriesElem.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var item in entriesElem.EnumerateArray())
+            {
+                if (item.ValueKind != JsonValueKind.Array || item.GetArrayLength() < 2)
+                    continue;
+                var e = item.EnumerateArray();
+                e.MoveNext();
+                var kind = checked((int)ParseInt64(e.Current, "rgctx.entry.kind"));
+                e.MoveNext();
+                var index = checked((int)ParseInt64(e.Current, "rgctx.entry.index"));
+                var rank = e.MoveNext() ? checked((int)ParseInt64(e.Current, "rgctx.entry.rank")) : 0;
+                entriesList.Add(new PetitRgctxEntry(kind, index, rank));
+            }
+        }
+
+        var constrainedList = new List<PetitConstrainedRgctxEntry>();
+        if (obj.TryGetProperty("constrained", out var constrElem) && constrElem.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var item in constrElem.EnumerateArray())
+            {
+                if (item.ValueKind != JsonValueKind.Array || item.GetArrayLength() < 3)
+                    continue;
+                var e = item.EnumerateArray();
+                e.MoveNext();
+                var typeIdx = checked((int)ParseInt64(e.Current, "rgctx.constrained.type_index"));
+                e.MoveNext();
+                var mKind = checked((int)ParseInt64(e.Current, "rgctx.constrained.method_kind"));
+                e.MoveNext();
+                var mIdx = checked((int)ParseInt64(e.Current, "rgctx.constrained.method_index"));
+                constrainedList.Add(new PetitConstrainedRgctxEntry(typeIdx, mKind, mIdx));
+            }
+        }
+
+        return new PetitRgctxTable(typeRanges, methodRanges, entriesList.ToArray(), constrainedList.ToArray());
     }
 
     private static JsonElement GetRequiredProperty(JsonElement obj, string name)

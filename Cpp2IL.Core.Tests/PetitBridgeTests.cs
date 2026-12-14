@@ -242,4 +242,106 @@ public class PetitBridgeTests
         Assert.That(ldcZeroIndex, Is.GreaterThanOrEqualTo(0));
         Assert.That(newarrIndex, Is.GreaterThan(ldcZeroIndex));
     }
+
+    [Test]
+    public void RgctxBridge_ResolvesTypeMethodArrayAndConstrainedEntries()
+    {
+        var appContext = Cpp2IlApi.CurrentAppContext!;
+        var libContext = appContext.Metadata.OwningContext;
+
+        var methodDef = libContext.Metadata.methodDefs[0];
+        var typeDef = methodDef.DeclaringType!;
+        var methodContext = appContext.ResolveContextForMethod(methodDef)!;
+        var elemTypeIdx = typeDef.ByvalTypeIndex.Value;
+        var methodDefIdx = methodDef.MethodIndex.Value;
+        var typeDefIdx = typeDef.TypeIndex.Value;
+
+        var json = $$"""
+            {
+              "schema_version": 2,
+              "image_base": "0x180000000",
+              "g_metadata_usages_va": "0x1850cc000",
+              "g_metadata_usages_count": 0,
+              "s_string_literal_table_va": "0x185270000",
+              "s_string_literal_count": 0,
+              "il2cpp_class_offsets": {
+                "class_rgctx_data": 64,
+                "method_info_rgctx_data": 16,
+                "method_info_klass": 40
+              },
+              "rgctx": {
+                "type_ranges": {
+                  "{{typeDefIdx}}": [0, 2]
+                },
+                "method_ranges": {
+                  "{{methodDefIdx}}": [2, 2]
+                },
+                "entries": [
+                  [1, {{elemTypeIdx}}, 0],
+                  [2, {{elemTypeIdx}}, 0],
+                  [4, {{elemTypeIdx}}, 1],
+                  [5, 0, 0]
+                ],
+                "constrained": [
+                  [{{elemTypeIdx}}, 3, {{methodDefIdx}}]
+                ]
+              }
+            }
+            """;
+
+        libContext.PetitBridge = PetitBridgeData.LoadFromJson(json);
+
+        var typeRgctx = typeDef.RgctXs;
+        var methodRgctx = methodDef.RgctXs;
+        Assert.Multiple(() =>
+        {
+            Assert.That(typeRgctx, Has.Length.EqualTo(2));
+            Assert.That(typeRgctx[0].type, Is.EqualTo(Il2CppRGCTXDataType.IL2CPP_RGCTX_DATA_TYPE));
+            Assert.That(typeRgctx[1].type, Is.EqualTo(Il2CppRGCTXDataType.IL2CPP_RGCTX_DATA_CLASS));
+
+            Assert.That(methodRgctx, Has.Length.EqualTo(2));
+            Assert.That(methodRgctx[0].type, Is.EqualTo(Il2CppRGCTXDataType.IL2CPP_RGCTX_DATA_ARRAY));
+            Assert.That(methodRgctx[0].ArrayRank, Is.EqualTo(1));
+            Assert.That(methodRgctx[1].type, Is.EqualTo(Il2CppRGCTXDataType.IL2CPP_RGCTX_DATA_CONSTRAINED));
+        });
+
+        var miLocal = new LocalVariable(
+            "mi",
+            new Register(null, "r8"),
+            new RuntimeMethodInfoAnalysisContext(methodContext, methodContext.DeclaringType!.DeclaringAssembly));
+        var klassLocal = new LocalVariable("klass", new Register(null, "rax"));
+        var typeRgctxLocal = new LocalVariable("tRgctx", new Register(null, "rbx"));
+        var methodRgctxLocal = new LocalVariable("mRgctx", new Register(null, "rcx"));
+        var resolvedClassLocal = new LocalVariable("resClass", new Register(null, "rdx"));
+        var resolvedArrayLocal = new LocalVariable("resArray", new Register(null, "rsi"));
+        var resolvedConstrLocal = new LocalVariable("resConstr", new Register(null, "rdi"));
+
+        var i0 = new Instruction(0, OpCode.Move, klassLocal, new MemoryOperand(miLocal, addend: 40));
+        var i1 = new Instruction(1, OpCode.Move, typeRgctxLocal, new MemoryOperand(klassLocal, addend: 64));
+        var i2 = new Instruction(2, OpCode.Move, resolvedClassLocal, new MemoryOperand(typeRgctxLocal, addend: 8));
+        var i3 = new Instruction(3, OpCode.Move, methodRgctxLocal, new MemoryOperand(miLocal, addend: 16));
+        var i4 = new Instruction(4, OpCode.Move, resolvedArrayLocal, new MemoryOperand(methodRgctxLocal, addend: 0));
+        var i5 = new Instruction(5, OpCode.Move, resolvedConstrLocal, new MemoryOperand(methodRgctxLocal, addend: 8));
+
+        var hostMethod = new InjectedMethodAnalysisContext(
+            appContext.SystemTypes.SystemObjectType,
+            "TestRgctxHost",
+            appContext.SystemTypes.SystemVoidType,
+            ReflectionMethodAttributes.Public | ReflectionMethodAttributes.Static,
+            []);
+        hostMethod.ControlFlowGraph = new ISILControlFlowGraph([i0, i1, i2, i3, i4, i5, new Instruction(6, OpCode.Return)]);
+        hostMethod.AnalysisWarnings = [];
+
+        Assert.That(RgctxResolver.Run(hostMethod), Is.True);
+        Assert.Multiple(() =>
+        {
+            Assert.That(resolvedClassLocal.Type, Is.InstanceOf<RuntimeClassTypeAnalysisContext>());
+            Assert.That(
+                ((RuntimeClassTypeAnalysisContext)resolvedArrayLocal.Type!).RepresentedType,
+                Is.InstanceOf<SzArrayTypeAnalysisContext>());
+            Assert.That(
+                ((RuntimeMethodInfoAnalysisContext)resolvedConstrLocal.Type!).RepresentedMethod.Definition,
+                Is.EqualTo(methodDef));
+        });
+    }
 }

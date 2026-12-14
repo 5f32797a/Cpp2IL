@@ -100,8 +100,8 @@ public static class RgctxResolver
     // Only a generic method (or one on a generic type) gets a per-method rgctx table
     private static bool HasMethodRgctx(MethodAnalysisContext method) => method switch
     {
-        ConcreteGenericMethodAnalysisContext concrete => concrete.MethodGenericParameters.Count > 0,
-        _ => method.GenericParameters.Count > 0 || method.DeclaringType?.GenericParameters.Count > 0,
+        ConcreteGenericMethodAnalysisContext concrete => concrete.MethodGenericParameters.Count > 0 || (concrete.BaseMethodContext.Definition?.RgctXs.Length ?? 0) > 0,
+        _ => method.GenericParameters.Count > 0 || method.DeclaringType?.GenericParameters.Count > 0 || (method.Definition?.RgctXs.Length ?? 0) > 0,
     };
 
     private static TypeAnalysisContext? ResolveMethodEntry(MethodAnalysisContext owner, int index)
@@ -138,6 +138,15 @@ public static class RgctxResolver
                     return new RuntimeClassTypeAnalysisContext(inflated, inflated.DeclaringAssembly);
                 }
 
+                case Il2CppRGCTXDataType.IL2CPP_RGCTX_DATA_ARRAY:
+                {
+                    var elemType = GenericInstantiation.Instantiate(appContext.ResolveIl2CppType(entry.Type), typeArguments, methodArguments);
+                    TypeAnalysisContext arrType = entry.ArrayRank <= 1
+                        ? elemType.MakeSzArrayType()
+                        : elemType.MakeArrayType(entry.ArrayRank);
+                    return new RuntimeClassTypeAnalysisContext(arrType, elemType.DeclaringAssembly);
+                }
+
                 case Il2CppRGCTXDataType.IL2CPP_RGCTX_DATA_METHOD:
                 {
                     var spec = entry.MethodSpec;
@@ -154,6 +163,40 @@ public static class RgctxResolver
                         : new ConcreteGenericMethodAnalysisContext(baseContext, specTypeArguments, specMethodArguments);
 
                     return new RuntimeMethodInfoAnalysisContext(inflatedMethod, declaringType.DeclaringAssembly);
+                }
+
+                case Il2CppRGCTXDataType.IL2CPP_RGCTX_DATA_CONSTRAINED:
+                {
+                    var _ = entry.TypeIndex != 0
+                        ? GenericInstantiation.Instantiate(appContext.ResolveIl2CppType(entry.Type), typeArguments, methodArguments)
+                        : null;
+
+                    if (entry.ConstrainedMethodKind == 6)
+                    {
+                        var spec = entry.MethodSpec;
+                        if (spec.MethodDefinition is not { } baseDefinition
+                            || appContext.ResolveContextForMethod(baseDefinition) is not { DeclaringType: { } declaringType } baseContext)
+                            return null;
+
+                        var specTypeArguments = InflateAll(spec.GenericClassParams, typeArguments, methodArguments, appContext);
+                        var specMethodArguments = InflateAll(spec.GenericMethodParams, typeArguments, methodArguments, appContext);
+
+                        var inflatedMethod = specTypeArguments.Length == 0 && specMethodArguments.Length == 0
+                            ? baseContext
+                            : new ConcreteGenericMethodAnalysisContext(baseContext, specTypeArguments, specMethodArguments);
+
+                        return new RuntimeMethodInfoAnalysisContext(inflatedMethod, declaringType.DeclaringAssembly);
+                    }
+
+                    if (entry.ConstrainedMethodKind == 3)
+                    {
+                        var baseDefinition = entry.MethodDef;
+                        if (appContext.ResolveContextForMethod(baseDefinition) is not { DeclaringType: { } declaringType } baseContext)
+                            return null;
+                        return new RuntimeMethodInfoAnalysisContext(baseContext, declaringType.DeclaringAssembly);
+                    }
+
+                    return null;
                 }
 
                 default:

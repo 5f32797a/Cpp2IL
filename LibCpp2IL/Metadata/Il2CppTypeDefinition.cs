@@ -139,6 +139,9 @@ public class Il2CppTypeDefinition : ReadableClass
     {
         get
         {
+            if (OwningContext.PetitBridge?.Rgctx is { } petitRgctx)
+                return petitRgctx.GetTypeRgctXs(OwningContext, TypeIndex.Value);
+
             if (MetadataVersion < 24.2f)
             {
                 //No codegen modules here.

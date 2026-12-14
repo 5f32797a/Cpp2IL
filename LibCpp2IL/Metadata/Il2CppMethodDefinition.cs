@@ -78,6 +78,9 @@ public class Il2CppMethodDefinition : ReadableClass
     {
         get
         {
+            if (OwningContext.PetitBridge?.Rgctx is { } petitRgctx)
+                return petitRgctx.GetMethodRgctXs(OwningContext, MethodIndex.Value);
+
             if (MetadataVersion < 24.2f)
                 return OwningContext.Metadata.RgctxDefinitions!.Skip(rgctxStartIndex).Take(rgctxCount).ToArray();
 
