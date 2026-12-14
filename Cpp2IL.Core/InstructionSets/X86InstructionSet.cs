@@ -61,7 +61,7 @@ public class X86InstructionSet : Cpp2IlInstructionSet
 
         // Add return if the function doesn't end with one already
         if (instructions.Count > 0 && instructions[^1].OpCode != ISIL.OpCode.Return)
-            AppendDefaultReturn((ulong)instructions[^1].Index + 1UL, instructions, addresses, context);
+            AppendDefaultReturn(addresses.Count > 0 ? addresses[^1] + 1UL : context.UnderlyingPointer, instructions, addresses, context);
 
         // Fix branches and convert external tail conditional jumps (e.g., je il2cpp_codegen_runtime_class_init) to tail-call trampolines.
         var methodStart = context.UnderlyingPointer;

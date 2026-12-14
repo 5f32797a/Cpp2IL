@@ -167,7 +167,7 @@ public static class RgctxResolver
 
                 case Il2CppRGCTXDataType.IL2CPP_RGCTX_DATA_CONSTRAINED:
                 {
-                    var _ = entry.TypeIndex != 0
+                    var receiverType = entry.TypeIndex != 0
                         ? GenericInstantiation.Instantiate(appContext.ResolveIl2CppType(entry.Type), typeArguments, methodArguments)
                         : null;
 
@@ -193,7 +193,12 @@ public static class RgctxResolver
                         var baseDefinition = entry.MethodDef;
                         if (appContext.ResolveContextForMethod(baseDefinition) is not { DeclaringType: { } declaringType } baseContext)
                             return null;
-                        return new RuntimeMethodInfoAnalysisContext(baseContext, declaringType.DeclaringAssembly);
+                        var resolvedMethod = receiverType is GenericInstanceTypeAnalysisContext ginst
+                            && declaringType.GenericParameters.Count == ginst.GenericArguments.Count
+                            && ginst.GenericArguments.Count > 0
+                            ? new ConcreteGenericMethodAnalysisContext(baseContext, [.. ginst.GenericArguments], [])
+                            : baseContext;
+                        return new RuntimeMethodInfoAnalysisContext(resolvedMethod, declaringType.DeclaringAssembly);
                     }
 
                     return null;
