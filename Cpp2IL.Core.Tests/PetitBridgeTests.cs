@@ -344,4 +344,63 @@ public class PetitBridgeTests
                 Is.EqualTo(methodDef));
         });
     }
+
+    [Test]
+    public void IndirectJumpAndAnalysisWarnings_ProduceFlowTerminatedCilBody()
+    {
+        var appContext = Cpp2IlApi.CurrentAppContext!;
+        var systemObject = appContext.SystemTypes.SystemObjectType;
+
+        var indirectVoid = new InjectedMethodAnalysisContext(
+            systemObject,
+            "IndirectVoidTail",
+            appContext.SystemTypes.SystemVoidType,
+            ReflectionMethodAttributes.Public | ReflectionMethodAttributes.Static,
+            []);
+        indirectVoid.ControlFlowGraph = new ISILControlFlowGraph([
+            new Instruction(0, OpCode.IndirectJump, new Register(null, "rax"))
+        ]);
+        indirectVoid.AnalysisWarnings = ["sample warning after ret"];
+
+        var module = new ModuleDefinition("Test.dll", new AssemblyReference("mscorlib", new Version(4, 0, 0, 0)));
+        var typeDef = new TypeDefinition("Cpp2IL.Core.Tests", "TailTestType", TypeAttributes.Class | TypeAttributes.Public);
+        module.TopLevelTypes.Add(typeDef);
+
+        var voidDef = new MethodDefinition(
+            "IndirectVoidTail",
+            MethodAttributes.Public | MethodAttributes.Static,
+            MethodSignature.CreateStatic(module.CorLibTypeFactory.Void));
+        typeDef.Methods.Add(voidDef);
+
+        IlGenerator.GenerateIl(indirectVoid, voidDef);
+        var voidInsns = voidDef.CilMethodBody!.Instructions;
+        Assert.Multiple(() =>
+        {
+            Assert.That(voidInsns[^1].OpCode.FlowControl, Is.EqualTo(CilFlowControl.Return));
+            Assert.That(voidInsns[0].OpCode, Is.EqualTo(CilOpCodes.Ldstr));
+        });
+
+        var nonVoid = new InjectedMethodAnalysisContext(
+            systemObject,
+            "IndirectIntTail",
+            appContext.SystemTypes.SystemInt32Type,
+            ReflectionMethodAttributes.Public | ReflectionMethodAttributes.Static,
+            []);
+        nonVoid.ControlFlowGraph = new ISILControlFlowGraph([
+            new Instruction(0, OpCode.IndirectJump, new Register(null, "rax"))
+        ]);
+        nonVoid.AnalysisWarnings = ["nonvoid warning"];
+
+        var intDef = new MethodDefinition(
+            "IndirectIntTail",
+            MethodAttributes.Public | MethodAttributes.Static,
+            MethodSignature.CreateStatic(module.CorLibTypeFactory.Int32));
+        typeDef.Methods.Add(intDef);
+
+        IlGenerator.GenerateIl(nonVoid, intDef);
+        var intInsns = intDef.CilMethodBody!.Instructions;
+        Assert.That(
+            intInsns[^1].OpCode.FlowControl,
+            Is.AnyOf(CilFlowControl.Return, CilFlowControl.Throw, CilFlowControl.Branch));
+    }
 }

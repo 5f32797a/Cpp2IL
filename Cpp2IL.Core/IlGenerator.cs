@@ -159,7 +159,7 @@ public static class IlGenerator
                 pendingBlockBranchFixups.Add((bridge, falseSuccessor));
             }
 
-            else if (lastInstruction.OpCode != OpCode.Jump && lastInstruction.OpCode != OpCode.Return && lastInstruction.OpCode != OpCode.IndirectJump)
+            else if (lastInstruction.OpCode != OpCode.Jump && lastInstruction.OpCode != OpCode.Return)
             {
                 var successor = block.Successors.FirstOrDefault(s => s != context.ControlFlowGraph.ExitBlock);
                 if (successor == null) continue;
@@ -214,12 +214,29 @@ public static class IlGenerator
             branchInstruction.Operand = new CilInstructionLabel(target);
         }
 
-        // Add analysis warnings
+        // Prepend analysis warnings at entry (preserving existing CilInstructionLabel object references) so no dangling unterminated tail blocks follow a terminal return.
         var instructions = body.Instructions;
-        foreach (var warning in context.AnalysisWarnings)
+        if (context.AnalysisWarnings.Count > 0)
         {
-            instructions.Add(CilOpCodes.Ldstr, Diagnostic("Warning: " + warning));
-            instructions.Add(CilOpCodes.Call, writeLine);
+            var insertIdx = 0;
+            foreach (var warning in context.AnalysisWarnings)
+            {
+                instructions.Insert(insertIdx++, new CilInstruction(CilOpCodes.Ldstr, Diagnostic("Warning: " + warning)));
+                instructions.Insert(insertIdx++, new CilInstruction(CilOpCodes.Call, writeLine));
+            }
+        }
+
+        // Guarantee every CIL method body ends with an unconditional flow terminator so ILSpy/ICSharpCode.Decompiler.ILReader never reads past EOF.
+        if (instructions.Count == 0
+            || instructions[^1].OpCode.FlowControl is not (CilFlowControl.Return or CilFlowControl.Throw or CilFlowControl.Branch))
+        {
+            if (context.IsVoid)
+                instructions.Add(CilOpCodes.Ret);
+            else
+            {
+                instructions.Add(CilOpCodes.Ldnull);
+                instructions.Add(CilOpCodes.Throw);
+            }
         }
     }
 

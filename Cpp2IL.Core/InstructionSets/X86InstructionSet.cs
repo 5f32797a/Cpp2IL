@@ -61,19 +61,15 @@ public class X86InstructionSet : Cpp2IlInstructionSet
 
         // Add return if the function doesn't end with one already
         if (instructions.Count > 0 && instructions[^1].OpCode != ISIL.OpCode.Return)
-        {
-            var index = instructions[^1].Index + 1;
+            AppendDefaultReturn((ulong)instructions[^1].Index + 1UL, instructions, addresses, context);
 
-            if (context.IsVoid)
-                instructions.Add(new ISIL.Instruction(index, ISIL.OpCode.Return));
-            else if (context.Definition?.RawReturnType?.Type is Il2CppTypeEnum.IL2CPP_TYPE_R4 or Il2CppTypeEnum.IL2CPP_TYPE_R8)
-                instructions.Add(new ISIL.Instruction(index, ISIL.OpCode.Return, new ISIL.Register(null, "xmm0")));
-            else
-                instructions.Add(new ISIL.Instruction(index, ISIL.OpCode.Return, new ISIL.Register(null, "rax")));
-        }
+        // Fix branches and convert external tail conditional jumps (e.g., je il2cpp_codegen_runtime_class_init) to tail-call trampolines.
+        var methodStart = context.UnderlyingPointer;
+        var methodEnd = methodStart + (ulong)context.RawBytes.Length;
+        BaseKeyFunctionAddresses? keyFunctions = null;
+        var originalCount = instructions.Count;
 
-        // fix branches
-        for (var i = 0; i < instructions.Count; i++)
+        for (var i = 0; i < originalCount; i++)
         {
             var instruction = instructions[i];
 
@@ -85,6 +81,18 @@ public class X86InstructionSet : Cpp2IlInstructionSet
 
             if (targetIndex == -1)
             {
+                if (targetAddress < methodStart || targetAddress >= methodEnd)
+                {
+                    keyFunctions ??= context.AppContext.GetOrCreateKeyFunctionAddresses();
+                    if (keyFunctions.IsKeyFunctionAddress(targetAddress) || context.AppContext.MethodsByAddress.ContainsKey(targetAddress))
+                    {
+                        var trampolineCall = EmitDirectCall(targetAddress, targetAddress, instructions, addresses, context);
+                        AppendDefaultReturn(targetAddress, instructions, addresses, context);
+                        instruction.SetOperand(0, trampolineCall);
+                        continue;
+                    }
+                }
+
                 instruction.OpCode = ISIL.OpCode.Invalid;
                 instruction.SetOperands(new ISIL.StringLiteral($"Jump target not found in method: 0x{targetAddress:X4}"));
                 continue;
@@ -96,6 +104,66 @@ public class X86InstructionSet : Cpp2IlInstructionSet
         }
 
         return instructions;
+    }
+
+    private static void AppendDefaultReturn(
+        ulong address,
+        List<ISIL.Instruction> instructions,
+        List<ulong> addresses,
+        MethodAnalysisContext context)
+    {
+        addresses.Add(address);
+        if (context.IsVoid)
+            instructions.Add(new ISIL.Instruction(instructions.Count, ISIL.OpCode.Return));
+        else if (context.Definition?.RawReturnType?.Type is Il2CppTypeEnum.IL2CPP_TYPE_R4 or Il2CppTypeEnum.IL2CPP_TYPE_R8)
+            instructions.Add(new ISIL.Instruction(instructions.Count, ISIL.OpCode.Return, new ISIL.Register(null, "xmm0")));
+        else
+            instructions.Add(new ISIL.Instruction(instructions.Count, ISIL.OpCode.Return, new ISIL.Register(null, "rax")));
+    }
+
+    private ISIL.Instruction EmitDirectCall(
+        ulong address,
+        ulong target,
+        List<ISIL.Instruction> instructions,
+        List<ulong> addresses,
+        MethodAnalysisContext context)
+    {
+        ISIL.Instruction AddCall(ISIL.OpCode opCode, params List<ISIL.IOperand> operands)
+        {
+            addresses.Add(address);
+            var insn = new ISIL.Instruction(instructions.Count, opCode, operands);
+            instructions.Add(insn);
+            return insn;
+        }
+
+        if (context.AppContext.MethodsByAddress.TryGetValue(target, out var possibleMethods))
+        {
+            var chosen = possibleMethods[0];
+            if (possibleMethods.Count > 1)
+            {
+                var lpars = -1;
+                foreach (var method in possibleMethods)
+                {
+                    var pars = method.Parameters.Count + (method.IsStatic ? 1 : 0);
+                    if (pars > lpars)
+                    {
+                        lpars = pars;
+                        chosen = method;
+                    }
+                }
+            }
+
+            var call = chosen.IsVoid
+                ? AddCall(ISIL.OpCode.CallVoid, Imm(target))
+                : AddCall(ISIL.OpCode.Call, Imm(target), CallingConventions.ReturnRegister(chosen));
+            call.AddOperands(CallingConventions.ResolveForManaged(chosen));
+            call.ImplicitDefinition = ReturnRegisterClobberedBy(chosen);
+            return call;
+        }
+
+        var unmanaged = AddCall(ISIL.OpCode.Call, Imm(target), new ISIL.Register(null, "rax"));
+        unmanaged.AddOperands(CallingConventions.ResolveForUnmanaged(context.AppContext, target));
+        return unmanaged;
     }
 
     private static ISIL.Register? ReturnRegisterClobberedBy(MethodAnalysisContext callee)
@@ -633,59 +701,9 @@ public class X86InstructionSet : Cpp2IlInstructionSet
                 {
                     AddIndirectCall(instruction);
                 }
-                else if (context.AppContext.MethodsByAddress.TryGetValue(target, out var possibleMethods))
-                {
-                    if (possibleMethods.Count == 1)
-                    {
-                        ISIL.Instruction call;
-
-                        if (possibleMethods[0].IsVoid)
-                            call = Add(instruction.IP, ISIL.OpCode.CallVoid, Imm(target));
-                        else
-                            call = Add(instruction.IP, ISIL.OpCode.Call, Imm(target), CallingConventions.ReturnRegister(possibleMethods[0]));
-
-                        call.AddOperands(CallingConventions.ResolveForManaged(possibleMethods[0]));
-                        call.ImplicitDefinition = ReturnRegisterClobberedBy(possibleMethods[0]);
-                    }
-                    else
-                    {
-                        MethodAnalysisContext ctx = null!;
-                        var lpars = -1;
-
-                        // Very naive approach, folds with structs in parameters if GCC is used:
-                        foreach (var method in possibleMethods)
-                        {
-                            var pars = method.Parameters.Count;
-                            if (method.IsStatic) pars++;
-                            if (pars > lpars)
-                            {
-                                lpars = pars;
-                                ctx = method;
-                            }
-                        }
-
-                        // On post-analysis, you can discard methods according to the registers used, see CallingConventions.
-                        // This is less effective on GCC because MSVC doesn't overlap registers.
-
-                        ISIL.Instruction call;
-
-                        if (ctx.IsVoid)
-                            call = Add(instruction.IP, ISIL.OpCode.CallVoid, Imm(target));
-                        else
-                            call = Add(instruction.IP, ISIL.OpCode.Call, Imm(target), CallingConventions.ReturnRegister(ctx));
-
-                        call.AddOperands(CallingConventions.ResolveForManaged(ctx));
-                        call.ImplicitDefinition = ReturnRegisterClobberedBy(ctx);
-                    }
-                }
                 else
                 {
-                    // This isn't a managed method, so for now we don't know its parameter count.
-                    // This will need to be rewritten if we ever stumble upon an unmanaged method that accepts more than 4 parameters.
-                    // These can be converted to dedicated ISIL instructions for specific API functions at a later stage. (by a post-processing step)
-
-                    var call = Add(instruction.IP, ISIL.OpCode.Call, Imm(target), new ISIL.Register(null, "rax") /* return value */);
-                    call.AddOperands(CallingConventions.ResolveForUnmanaged(context.AppContext, target));
+                    EmitDirectCall(instruction.IP, target, instructions, addresses, context);
                 }
 
                 if (callNoReturn)
@@ -907,10 +925,10 @@ public class X86InstructionSet : Cpp2IlInstructionSet
                 {
                     var jumpTarget = instruction.NearBranchTarget;
 
-                    var methodEnd = instruction.IP + (ulong)context.RawBytes.Length;
                     var methodStart = context.UnderlyingPointer;
+                    var methodEnd = methodStart + (ulong)context.RawBytes.Length;
 
-                    if (jumpTarget < methodStart || jumpTarget > methodEnd)
+                    if (jumpTarget < methodStart || jumpTarget >= methodEnd)
                     {
                         callNoReturn = true;
                         goto case Mnemonic.Call;
