@@ -82,11 +82,16 @@ public static class Cpp2IlApi
 
         ConfigureLib(allowUserToInputAddresses);
 
+        var bridgePath = LibCpp2IL.Petit.PetitBridgeData.ResolveBridgePath(assemblyPath, RuntimeOptions?.PetitBridgePath);
+        var petitBridge = bridgePath != null ? LibCpp2IL.Petit.PetitBridgeData.LoadFromFile(bridgePath) : null;
+        if (petitBridge != null)
+            Logger.InfoNewline($"Loaded Petit bridge: {bridgePath} ({petitBridge.UsageSlotsByVa.Count} usage slots, {petitBridge.StringSlotsByVa.Count} string slots)");
+
 #if !DEBUG
         try
 #endif
         {
-            var context = LibCpp2IlMain.LoadFromFileAsContext(assemblyPath, metadataPath, unityVersion);
+            var context = LibCpp2IlMain.LoadFromFileAsContext(assemblyPath, metadataPath, unityVersion, petitBridge);
             OnLibInitialized(context);
         }
 #if !DEBUG
@@ -100,7 +105,7 @@ public static class Cpp2IlApi
 
     [MemberNotNull(nameof(CurrentAppContext))]
     public static void InitializeLibCpp2Il(byte[] assemblyData, byte[] metadataData, UnityVersion unityVersion,
-        bool allowUserToInputAddresses = false)
+        bool allowUserToInputAddresses = false, LibCpp2IL.Petit.PetitBridgeData? petitBridge = null)
     {
         if (IsLibInitialized())
             ResetInternalState();
@@ -109,7 +114,7 @@ public static class Cpp2IlApi
 
         try
         {
-            var context = LibCpp2IlMain.InitializeAsContext(assemblyData, metadataData, unityVersion);
+            var context = LibCpp2IlMain.InitializeAsContext(assemblyData, metadataData, unityVersion, petitBridge);
             OnLibInitialized(context);
         }
         catch (Exception e)

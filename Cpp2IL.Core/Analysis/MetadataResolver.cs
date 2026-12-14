@@ -120,6 +120,14 @@ public static class MetadataResolver
             if (libContext.GetRawFieldGlobalByAddress(address) is { Type: MetadataUsageType.FieldInfo } fieldUsage
                 && method.AppContext.ResolveContextForField(fieldUsage.AsField()) is { DeclaringType.DeclaringAssembly: { } fieldAssembly } fieldContext)
                 instruction.SetOperand(1, new RuntimeFieldInfoAnalysisContext(fieldContext, fieldAssembly));
+
+            // Empty-array usage slot (kind 8 on Petit Planet): cached 0-length Il2CppArray* of T[].
+            if (libContext.GetEmptyArrayGlobalByAddress(address) is { } emptyArrUsage
+                && method.AppContext.ResolveIl2CppType(emptyArrUsage.AsType()) is SzArrayTypeAnalysisContext emptyArrType)
+            {
+                instruction.OpCode = OpCode.NewArr;
+                instruction.SetOperands(instruction.Operands[0], emptyArrType, new Immediate(0));
+            }
         }
     }
 
@@ -556,8 +564,10 @@ public static class MetadataResolver
     public static bool ResolveVirtualCalls(MethodAnalysisContext method)
     {
         var pointerSize = method.AppContext.Binary.PointerSizeBytes;
-        var vtableOffset = pointerSize == 8 ? VTableOffset64 : VTableOffset32;
-        var invokeDataSize = 2L * pointerSize;
+        var vtableOffset = Il2CppClassUsefulOffsets.GetVtableOffset(method.AppContext);
+        var invokeDataSize = (long)Il2CppClassUsefulOffsets.GetVirtualInvokeDataSize(method.AppContext);
+        var ptrOffset = Il2CppClassUsefulOffsets.GetVirtualInvokeMethodPtrOffset(method.AppContext);
+        var methodInfoOffset = Il2CppClassUsefulOffsets.GetVirtualInvokeMethodInfoOffset(method.AppContext);
         var changed = false;
 
         var loads = new Dictionary<LocalVariable, MemoryOperand>();
@@ -578,7 +588,7 @@ public static class MetadataResolver
                 || target.Base is not LocalVariable { Type: RuntimeClassTypeAnalysisContext { RepresentedType: { } receiverType } } klassLocal)
                 continue;
 
-            var offset = target.Addend - vtableOffset;
+            var offset = target.Addend - vtableOffset - ptrOffset;
             if (offset < 0 || offset % invokeDataSize != 0)
                 continue;
 
@@ -598,7 +608,7 @@ public static class MetadataResolver
             {
                 if (SlotLoad(instruction.Operands[i]) is { } methodInfoLoad
                     && ReferenceEquals(methodInfoLoad.Base, klassLocal)
-                    && methodInfoLoad.Addend == target.Addend + pointerSize)
+                    && methodInfoLoad.Addend == target.Addend - ptrOffset + methodInfoOffset)
                     instruction.SetOperand(i, new RuntimeMethodInfoAnalysisContext(resolved, assembly));
             }
 

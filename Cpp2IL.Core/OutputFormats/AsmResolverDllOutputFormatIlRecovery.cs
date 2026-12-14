@@ -39,9 +39,11 @@ public class AsmResolverDllOutputFormatIlRecovery : AsmResolverDllOutputFormat
     {
         var module = methodDefinition.DeclaringModule!;
         var moduleName = module.Name!.ToString();
-        var shouldSkip = moduleName.StartsWith("UnityEngine.") || moduleName.StartsWith("Unity.") ||
+        var recoverAll = (Cpp2IlApi.RuntimeOptions?.PetitRecoverAll == true)
+                         || methodContext.AppContext.LibCpp2IlContext.PetitBridge != null;
+        var shouldSkip = !recoverAll && (moduleName.StartsWith("UnityEngine.") || moduleName.StartsWith("Unity.") ||
                          moduleName.StartsWith("System.") || moduleName == "System" ||
-                         moduleName.StartsWith("mscorlib");
+                         moduleName.StartsWith("mscorlib"));
 
         if (!methodDefinition.IsManagedMethodWithBody())
             return;

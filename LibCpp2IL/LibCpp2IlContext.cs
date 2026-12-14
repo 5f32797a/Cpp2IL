@@ -33,6 +33,8 @@ public sealed class LibCpp2IlContext
     internal readonly Dictionary<ulong, MetadataUsage> FieldRefsByAddress = new();
     internal readonly Dictionary<ulong, MetadataUsage> LiteralsByAddress = new();
 
+    public LibCpp2IL.Petit.PetitBridgeData? PetitBridge { get; set; }
+
     internal LibCpp2IlContext(LibCpp2IlMain.LibCpp2IlSettings settings)
     {
         Settings = settings;
@@ -119,6 +121,30 @@ public sealed class LibCpp2IlContext
 
     public MetadataUsage? GetAnyGlobalByAddress(ulong address)
     {
+        if (PetitBridge != null)
+        {
+            if (PetitBridge.TryGetUsage(address, out var slot))
+            {
+                if (slot.Kind is >= 1 and <= 8)
+                    return new MetadataUsage((MetadataUsageType)slot.Kind, address, slot.Index, this);
+                return null;
+            }
+
+            if (PetitBridge.TryGetStringLiteralIndex(address, out var litIdx))
+                return new MetadataUsage(MetadataUsageType.StringLiteral, address, (uint)litIdx, this);
+
+            var inUsageTable = PetitBridge.GMetadataUsagesVa != 0
+                && PetitBridge.GMetadataUsagesCount > 0
+                && address >= PetitBridge.GMetadataUsagesVa
+                && address < PetitBridge.GMetadataUsagesVa + (ulong)PetitBridge.GMetadataUsagesCount * 8UL;
+            var inStringTable = PetitBridge.SStringLiteralTableVa != 0
+                && PetitBridge.SStringLiteralCount > 0
+                && address >= PetitBridge.SStringLiteralTableVa
+                && address < PetitBridge.SStringLiteralTableVa + (ulong)PetitBridge.SStringLiteralCount * 8UL;
+            if (inUsageTable || inStringTable)
+                return null;
+        }
+
         if (Metadata.MetadataVersion >= 27f)
             return CheckForPost27GlobalAt(address);
 
@@ -131,7 +157,7 @@ public sealed class LibCpp2IlContext
     }
 
     public MetadataUsage? GetLiteralGlobalByAddress(ulong address)
-        => Metadata.MetadataVersion < 27f ? LiteralsByAddress.GetOrDefault(address) : GetAnyGlobalByAddress(address);
+        => PetitBridge != null ? GetAnyGlobalByAddress(address) : (Metadata.MetadataVersion < 27f ? LiteralsByAddress.GetOrDefault(address) : GetAnyGlobalByAddress(address));
 
     public string? GetLiteralByAddress(ulong address)
     {
@@ -143,7 +169,7 @@ public sealed class LibCpp2IlContext
     }
 
     public MetadataUsage? GetRawTypeGlobalByAddress(ulong address)
-        => Metadata.MetadataVersion < 27f ? TypeRefsByAddress.GetOrDefault(address) : GetAnyGlobalByAddress(address);
+        => PetitBridge != null ? GetAnyGlobalByAddress(address) : (Metadata.MetadataVersion < 27f ? TypeRefsByAddress.GetOrDefault(address) : GetAnyGlobalByAddress(address));
 
     public Il2CppType? GetTypeGlobalByAddress(ulong address)
     {
@@ -155,14 +181,20 @@ public sealed class LibCpp2IlContext
         return typeGlobal.AsType();
     }
 
+    public MetadataUsage? GetEmptyArrayGlobalByAddress(ulong address)
+    {
+        var global = GetAnyGlobalByAddress(address);
+        return global?.Type == MetadataUsageType.EmptyArray ? global : null;
+    }
+
     public MetadataUsage? GetRawFieldGlobalByAddress(ulong address)
-        => Metadata.MetadataVersion < 27f ? FieldRefsByAddress.GetOrDefault(address) : GetAnyGlobalByAddress(address);
+        => PetitBridge != null ? GetAnyGlobalByAddress(address) : (Metadata.MetadataVersion < 27f ? FieldRefsByAddress.GetOrDefault(address) : GetAnyGlobalByAddress(address));
 
     public Il2CppFieldDefinition? GetFieldGlobalByAddress(ulong address)
         => GetRawFieldGlobalByAddress(address)?.AsField();
 
     public MetadataUsage? GetMethodGlobalByAddress(ulong address)
-        => Metadata.MetadataVersion < 27f ? MethodRefsByAddress.GetOrDefault(address) : GetAnyGlobalByAddress(address);
+        => PetitBridge != null ? GetAnyGlobalByAddress(address) : (Metadata.MetadataVersion < 27f ? MethodRefsByAddress.GetOrDefault(address) : GetAnyGlobalByAddress(address));
 
     public Il2CppMethodDefinition? GetMethodDefinitionByGlobalAddress(ulong address)
     {

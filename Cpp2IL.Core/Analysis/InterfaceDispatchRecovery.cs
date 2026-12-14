@@ -75,7 +75,8 @@ public static class InterfaceDispatchRecovery
             _ => default(MemoryOperand?)
         };
 
-        if (targetLoad is not { Index: null, Scale: 0, Addend: 0, Base: LocalVariable invokeData })
+        var ptrOffset = Il2CppClassUsefulOffsets.GetVirtualInvokeMethodPtrOffset(method.AppContext);
+        if (targetLoad is not { Index: null, Scale: 0, Base: LocalVariable invokeData, Addend: var targetAddend } || targetAddend != ptrOffset)
             return null;
 
         if (Definition(definitions, invokeData) is not { OpCode: OpCode.Phi, Operands: [_, LocalVariable first, LocalVariable second] } phi)
@@ -107,7 +108,8 @@ public static class InterfaceDispatchRecovery
         var slot = (int)slotImmediate.Value;
 
         // fast path computes klass + vtableOffset + ((entryOffset + slot) << 4) (the +slot folds away for slot 0)
-        if (MatchVTableEntryChain(definitions, vtableEntry, slot) is not { } klassLocal)
+        var vtableOffset = (long)Il2CppClassUsefulOffsets.GetVtableOffset(method.AppContext);
+        if (MatchVTableEntryChain(definitions, vtableEntry, slot, vtableOffset) is not { } klassLocal)
             return null;
 
         if (ResolveInterfaceSlot(declaringInterface, slot) is not { } resolved)
@@ -119,7 +121,7 @@ public static class InterfaceDispatchRecovery
         return new Match(resolved, phi, merge, slowCall, klassLocal);
     }
 
-    private static LocalVariable? MatchVTableEntryChain(Dictionary<LocalVariable, Instruction> definitions, Instruction? vtableEntry, int slot)
+    private static LocalVariable? MatchVTableEntryChain(Dictionary<LocalVariable, Instruction> definitions, Instruction? vtableEntry, int slot, long vtableOffset)
     {
         if (vtableEntry is not { OpCode: OpCode.Add, Operands: [_, LocalVariable addLeft, LocalVariable addRight] })
             return null;
@@ -131,7 +133,7 @@ public static class InterfaceDispatchRecovery
         if (Definition(definitions, klassCandidate) is not { OpCode: OpCode.Move, Operands: [_, MemoryOperand { Index: null, Scale: 0, Addend: 0, Base: LocalVariable }] })
             return null;
 
-        if (ChaseCopies(definitions, sum) is not { OpCode: OpCode.Add, Operands: [_, LocalVariable shifted, Immediate { Value: VTableOffset }] })
+        if (ChaseCopies(definitions, sum) is not { OpCode: OpCode.Add, Operands: [_, LocalVariable shifted, Immediate { Value: var addVal }] } || (long)addVal != vtableOffset)
             return null;
 
         if (ChaseCopies(definitions, shifted) is not { OpCode: OpCode.ShiftLeft, Operands: [_, LocalVariable index, Immediate { Value: InvokeDataShift }] })
@@ -229,9 +231,11 @@ public static class InterfaceDispatchRecovery
                 || !ReferenceEquals(Definition(definitions, loadBase), match.InvokeDataPhi))
                 continue;
 
-            if (load.Addend == 8 && assembly != null)
+            var invokeMethodInfoOffset = Il2CppClassUsefulOffsets.GetVirtualInvokeMethodInfoOffset(resolved.AppContext);
+            var invokeMethodPtrOffset = Il2CppClassUsefulOffsets.GetVirtualInvokeMethodPtrOffset(resolved.AppContext);
+            if (load.Addend == invokeMethodInfoOffset && assembly != null)
                 dispatch.SetOperand(i, new RuntimeMethodInfoAnalysisContext(resolved, assembly));
-            else if (load.Addend == 0)
+            else if (load.Addend == invokeMethodPtrOffset)
                 dispatch.SetOperand(i, new Immediate(0));
         }
 

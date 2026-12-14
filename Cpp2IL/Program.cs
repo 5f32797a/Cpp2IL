@@ -555,6 +555,8 @@ internal static class Program
         }
 
         result.WasmFrameworkJsFile = options.WasmFrameworkFilePath;
+        result.PetitBridgePath = options.PetitBridgePath;
+        result.PetitRecoverAll = options.PetitRecoverAll;
 
         result.OutputRootDirectory = options.OutputRootDir;
 

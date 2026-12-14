@@ -14,9 +14,9 @@ public static class RgctxResolver
     public static bool Run(MethodAnalysisContext method)
     {
         var is32Bit = method.AppContext.Binary.is32Bit;
-        var klassOffset = is32Bit ? 0x10 : 0x20;
-        var rgctxOffset = is32Bit ? 0x60 : 0xC0;
-        var methodRgctxOffset = is32Bit ? 0x1C : 0x38; // MethodInfo::rgctx_data
+        var klassOffset = Il2CppClassUsefulOffsets.GetMethodInfoKlassOffset(method.AppContext);
+        var rgctxOffset = Il2CppClassUsefulOffsets.GetClassRgctxDataOffset(method.AppContext);
+        var methodRgctxOffset = Il2CppClassUsefulOffsets.GetMethodRgctxOffset(method.AppContext); // MethodInfo::rgctx_data
         var pointerSize = is32Bit ? 4 : 8;
 
         var changed = false;

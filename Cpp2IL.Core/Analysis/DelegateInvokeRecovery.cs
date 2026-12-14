@@ -14,7 +14,7 @@ public static class DelegateInvokeRecovery
         var instructions = method.ControlFlowGraph!.Blocks.SelectMany(block => block.Instructions).ToList();
 
         // Il2CppObject is two pointers (klass, monitor), then method_ptr, then invoke_impl.
-        var invokeImplOffset = (method.AppContext.Binary.is32Bit ? 4 : 8) * 3;
+        var invokeImplOffset = Il2CppClassUsefulOffsets.GetDelegateInvokeImplOffset(method.AppContext);
 
         foreach (var instruction in instructions)
         {

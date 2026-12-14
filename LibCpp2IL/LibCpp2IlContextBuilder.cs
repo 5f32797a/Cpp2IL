@@ -85,6 +85,11 @@ public sealed class LibCpp2IlContextBuilder
         _binaryLoaded = true;
     }
 
+    public void LoadPetitBridge(Petit.PetitBridgeData? bridge)
+    {
+        _context.PetitBridge = bridge;
+    }
+
     public LibCpp2IlContext Build()
     {
         if (!_metadataLoaded)
@@ -121,21 +126,29 @@ public sealed class LibCpp2IlContextBuilder
         return _context;
     }
 
-    public static LibCpp2IlContext Build(byte[] binaryBytes, byte[] metadataBytes, UnityVersion unityVersion)
+    public static LibCpp2IlContext Build(byte[] binaryBytes, byte[] metadataBytes, UnityVersion unityVersion, Petit.PetitBridgeData? petitBridge = null)
     {
         LibCpp2IlContextBuilder builder = new();
 
         builder.LoadMetadata(metadataBytes, unityVersion);
         builder.LoadBinary(binaryBytes);
+        builder.LoadPetitBridge(petitBridge);
 
         return builder.Build();
     }
 
-    public static LibCpp2IlContext BuildFromFiles(string pePath, string metadataPath, UnityVersion unityVersion)
+    public static LibCpp2IlContext BuildFromFiles(string pePath, string metadataPath, UnityVersion unityVersion, Petit.PetitBridgeData? petitBridge = null)
     {
         var metadataBytes = File.ReadAllBytes(metadataPath);
         var peBytes = File.ReadAllBytes(pePath);
 
-        return Build(peBytes, metadataBytes, unityVersion);
+        if (petitBridge == null)
+        {
+            var bridgePath = Petit.PetitBridgeData.ResolveBridgePath(pePath, null);
+            if (bridgePath != null)
+                petitBridge = Petit.PetitBridgeData.LoadFromFile(bridgePath);
+        }
+
+        return Build(peBytes, metadataBytes, unityVersion, petitBridge);
     }
 }

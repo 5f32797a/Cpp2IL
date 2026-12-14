@@ -19,6 +19,10 @@ public class Cpp2IlRuntimeArgs
     public List<Cpp2IlProcessingLayer> ProcessingLayersToRun = [];
     public readonly Dictionary<string, string> ProcessingLayerConfigurationOptions = new();
 
+    public string? PetitBridgePath;
+
+    public bool PetitRecoverAll;
+
     public IEnumerable<Cpp2IlOutputFormat>? OutputFormats;
     public string OutputRootDirectory = null!;
 

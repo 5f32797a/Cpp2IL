@@ -27,7 +27,7 @@ public class MetadataUsage(MetadataUsageType type, ulong offset, uint value, Lib
     public object Value =>
         Type switch
         {
-            MetadataUsageType.Type or MetadataUsageType.TypeInfo => AsType(),
+            MetadataUsageType.Type or MetadataUsageType.TypeInfo or MetadataUsageType.EmptyArray => AsType(),
             MetadataUsageType.MethodDef => AsMethod(),
             MetadataUsageType.FieldInfo => AsField(),
             MetadataUsageType.StringLiteral => AsLiteral(),
@@ -38,7 +38,7 @@ public class MetadataUsage(MetadataUsageType type, ulong offset, uint value, Lib
     public bool IsValid =>
         Type switch
         {
-            MetadataUsageType.Type or MetadataUsageType.TypeInfo => value < context.Binary.NumTypes,
+            MetadataUsageType.Type or MetadataUsageType.TypeInfo or MetadataUsageType.EmptyArray => value < context.Binary.NumTypes,
             MetadataUsageType.MethodDef => value < context.Metadata.MethodDefinitionCount,
             MetadataUsageType.FieldInfo => value < context.Metadata.fieldRefs.Length,
             MetadataUsageType.StringLiteral => value < context.Metadata.stringLiterals.Length,
@@ -54,6 +54,7 @@ public class MetadataUsage(MetadataUsageType type, ulong offset, uint value, Lib
             {
                 case MetadataUsageType.Type:
                 case MetadataUsageType.TypeInfo:
+                case MetadataUsageType.EmptyArray:
                     try
                     {
                         _cachedType = context.Binary.GetType(Il2CppVariableWidthIndex<Il2CppType>.MakeTemporaryForFixedWidthUsage((int) value)); //DynWidth: value is always masked out of 32-bits, ok for temp usage

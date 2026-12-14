@@ -9,4 +9,5 @@ public enum MetadataUsageType : uint
     StringLiteral = 5,
     MethodRef = 6,
     FieldRva = 7,
+    EmptyArray = 8,
 }

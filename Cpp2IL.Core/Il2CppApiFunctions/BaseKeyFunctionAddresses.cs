@@ -72,6 +72,12 @@ public abstract class BaseKeyFunctionAddresses
     private void FindExport(string name, out ulong ptr)
     {
         Logger.Verbose($"\tLooking for Exported {name} function...");
+        if (_appContext.LibCpp2IlContext.PetitBridge?.TryGetKeyFunction(name, out ptr) == true && ptr != 0)
+        {
+            Logger.VerboseNewline($"Found in Petit bridge at 0x{ptr:X}");
+            return;
+        }
+
         ptr = _appContext.Binary.GetVirtualAddressOfExportedFunctionByName(name);
 
         Logger.VerboseNewline(ptr == 0 ? "Not found" : $"Found at 0x{ptr:X}");
@@ -123,8 +129,70 @@ public abstract class BaseKeyFunctionAddresses
 
         AttemptInstructionAnalysisToFillGaps();
 
+        SeedFromPetitBridge(overrideExisting: true);
+
         FindThunks();
+
+        SeedFromPetitBridge(overrideExisting: true);
+
         InitializeResolvedAddresses();
+    }
+
+    private void SeedFromPetitBridge(bool overrideExisting = false)
+    {
+        var bridge = _appContext.LibCpp2IlContext.PetitBridge;
+        if (bridge == null)
+            return;
+
+        ulong Lookup(params string[] names)
+        {
+            foreach (var name in names)
+            {
+                if (bridge.TryGetKeyFunction(name, out var va) && va != 0)
+                    return va;
+            }
+            return 0;
+        }
+
+        void SeedIfUnset(ref ulong target, params string[] names)
+        {
+            var va = Lookup(names);
+            if (va != 0 && (overrideExisting || target == 0))
+                target = va;
+        }
+
+        SeedIfUnset(ref il2cpp_codegen_initialize_method, "il2cpp_codegen_initialize_method", "initialize_method_metadata");
+        SeedIfUnset(ref il2cpp_codegen_initialize_runtime_metadata, "il2cpp_codegen_initialize_runtime_metadata");
+        SeedIfUnset(ref il2cpp_codegen_initialize_runtime_metadata_inline, "il2cpp_codegen_initialize_runtime_metadata_inline");
+        SeedIfUnset(ref il2cpp_vm_metadatacache_initializemethodmetadata, "il2cpp_vm_metadatacache_initializemethodmetadata", "metadata_usage_resolver");
+        SeedIfUnset(ref il2cpp_runtime_class_init_export, "il2cpp_runtime_class_init_export", "il2cpp_runtime_class_init");
+        SeedIfUnset(ref il2cpp_runtime_class_init_actual, "il2cpp_runtime_class_init_actual");
+        SeedIfUnset(ref il2cpp_codegen_runtime_class_init, "il2cpp_codegen_runtime_class_init", "runtime_class_init");
+        SeedIfUnset(ref il2cpp_object_new, "il2cpp_object_new");
+        SeedIfUnset(ref il2cpp_vm_object_new, "il2cpp_vm_object_new");
+        SeedIfUnset(ref il2cpp_codegen_object_new, "il2cpp_codegen_object_new", "object_new");
+        SeedIfUnset(ref il2cpp_array_new_specific, "il2cpp_array_new_specific", "il2cpp_array_new");
+        SeedIfUnset(ref il2cpp_vm_array_new_specific, "il2cpp_vm_array_new_specific");
+        SeedIfUnset(ref SzArrayNew, "SzArrayNew", "sz_array_new", "array_new");
+        SeedIfUnset(ref il2cpp_type_get_object, "il2cpp_type_get_object");
+        SeedIfUnset(ref il2cpp_vm_reflection_get_type_object, "il2cpp_vm_reflection_get_type_object");
+        SeedIfUnset(ref il2cpp_resolve_icall, "il2cpp_resolve_icall");
+        SeedIfUnset(ref InternalCalls_Resolve, "InternalCalls_Resolve");
+        SeedIfUnset(ref il2cpp_string_new, "il2cpp_string_new");
+        SeedIfUnset(ref il2cpp_vm_string_new, "il2cpp_vm_string_new");
+        SeedIfUnset(ref il2cpp_string_new_wrapper, "il2cpp_string_new_wrapper");
+        SeedIfUnset(ref il2cpp_vm_string_newWrapper, "il2cpp_vm_string_newWrapper");
+        SeedIfUnset(ref il2cpp_codegen_string_new_wrapper, "il2cpp_codegen_string_new_wrapper", "string_new");
+        SeedIfUnset(ref il2cpp_value_box, "il2cpp_value_box");
+        SeedIfUnset(ref il2cpp_vm_object_box, "il2cpp_vm_object_box", "box_value");
+        SeedIfUnset(ref il2cpp_object_unbox, "il2cpp_object_unbox");
+        SeedIfUnset(ref il2cpp_vm_object_unbox, "il2cpp_vm_object_unbox");
+        SeedIfUnset(ref il2cpp_raise_exception, "il2cpp_raise_exception");
+        SeedIfUnset(ref il2cpp_vm_exception_raise, "il2cpp_vm_exception_raise", "throw_helper");
+        SeedIfUnset(ref il2cpp_codegen_raise_exception, "il2cpp_codegen_raise_exception");
+        SeedIfUnset(ref il2cpp_vm_object_is_inst, "il2cpp_vm_object_is_inst");
+        SeedIfUnset(ref il2cpp_codegen_write_barrier, "il2cpp_codegen_write_barrier", "write_barrier");
+        SeedIfUnset(ref AddrPInvokeLookup, "AddrPInvokeLookup");
     }
 
     protected void TryGetInitMetadataFromException()

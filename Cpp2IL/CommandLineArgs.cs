@@ -59,6 +59,12 @@ public class CommandLineArgs
     [Option("wasm-framework-file", HelpText = "Path to the wasm *.framework.js file. Only needed if your binary is a WASM file. If provided, it can be used to remap obfuscated dynCall function names in order to correct method pointers.")]
     public string? WasmFrameworkFilePath { get; set; }
 
+    [Option("petit-bridge", HelpText = "Optional path to Petit Planet cpp2il_bridge.json sidecar (auto-detected beside GameAssembly when omitted).")]
+    public string? PetitBridgePath { get; set; }
+
+    [Option("petit-recover-all", HelpText = "Recover IL method bodies for all assemblies instead of skipping Unity/System runtime assemblies.")]
+    public bool PetitRecoverAll { get; set; }
+
     internal bool AreForceOptionsValid
     {
         get

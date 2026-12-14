@@ -31,14 +31,14 @@ public static class LibCpp2IlMain
     /// <summary>
     /// Initialize the metadata and binary from a pair of byte arrays, returning a context.
     /// </summary>
-    public static LibCpp2IlContext InitializeAsContext(byte[] binaryBytes, byte[] metadataBytes, UnityVersion unityVersion)
-        => LibCpp2IlContextBuilder.Build(binaryBytes, metadataBytes, unityVersion);
+    public static LibCpp2IlContext InitializeAsContext(byte[] binaryBytes, byte[] metadataBytes, UnityVersion unityVersion, Petit.PetitBridgeData? petitBridge = null)
+        => LibCpp2IlContextBuilder.Build(binaryBytes, metadataBytes, unityVersion, petitBridge);
 
     /// <summary>
     /// Initialize the metadata and binary from file paths, returning a context.
     /// </summary>
-    public static LibCpp2IlContext LoadFromFileAsContext(string pePath, string metadataPath, UnityVersion unityVersion)
-        => LibCpp2IlContextBuilder.BuildFromFiles(pePath, metadataPath, unityVersion);
+    public static LibCpp2IlContext LoadFromFileAsContext(string pePath, string metadataPath, UnityVersion unityVersion, Petit.PetitBridgeData? petitBridge = null)
+        => LibCpp2IlContextBuilder.BuildFromFiles(pePath, metadataPath, unityVersion, petitBridge);
 
     /// <summary>
     /// Attempts to determine the Unity version from the given binary path and game data path

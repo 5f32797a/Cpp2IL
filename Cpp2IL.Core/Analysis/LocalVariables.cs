@@ -385,7 +385,7 @@ public static class LocalVariables
 
     private static bool PropagateStaticFieldStorage(MethodAnalysisContext method)
     {
-        var staticFieldsOffset = method.AppContext.Binary.is32Bit ? StaticFieldsOffset32 : StaticFieldsOffset64;
+        var staticFieldsOffset = Il2CppClassUsefulOffsets.GetStaticFieldsOffset(method.AppContext);
         var changed = false;
 
         foreach (var instruction in method.ControlFlowGraph!.Instructions)
@@ -429,6 +429,9 @@ public static class LocalVariables
                     break;
                 case OpCode.Divide or OpCode.Modulo:
                     changed |= PropagateArithmetic(instruction, method) || PropagateIntegerResult(instruction, method);
+                    break;
+                case OpCode.NewArr when instruction.Operands is [LocalVariable arrDest, SzArrayTypeAnalysisContext arrType, ..]:
+                    changed |= SetTypeIfUnknown(arrDest, arrType);
                     break;
                 case OpCode.And or OpCode.Or or OpCode.Xor or OpCode.Not or OpCode.Negate
                     or OpCode.ShiftLeft or OpCode.ShiftRight:

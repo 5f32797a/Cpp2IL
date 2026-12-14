@@ -69,6 +69,54 @@ public static class Il2CppClassUsefulOffsets
     public static string? GetOffsetName(uint offset, bool is32Bit) =>
         UsefulOffsets.FirstOrDefault(o => o.is32Bit == is32Bit && o.offset == offset)?.name;
 
+    public static int GetVtableOffset(Model.Contexts.ApplicationAnalysisContext appContext) =>
+        appContext.LibCpp2IlContext.PetitBridge?.ClassOffsets.VTable
+        ?? GetVtableOffset(appContext.MetadataVersion, appContext.Binary.is32Bit);
+
+    public static long GetStaticFieldsOffset(Model.Contexts.ApplicationAnalysisContext appContext) =>
+        appContext.LibCpp2IlContext.PetitBridge?.ClassOffsets.StaticFields
+        ?? (appContext.Binary.is32Bit ? 0x5CL : 0xB8L);
+
+    public static long GetInitialisedFlagOffset(Model.Contexts.ApplicationAnalysisContext appContext) =>
+        appContext.LibCpp2IlContext.PetitBridge?.ClassOffsets.InitialisedFlag
+        ?? (appContext.Binary.is32Bit ? 0xBDL : 0x135L);
+
+    public static long GetClassRgctxDataOffset(Model.Contexts.ApplicationAnalysisContext appContext) =>
+        appContext.LibCpp2IlContext.PetitBridge?.ClassOffsets.ClassRgctxData
+        ?? (appContext.Binary.is32Bit ? 0x60L : 0xC0L);
+
+    public static long GetMethodInfoKlassOffset(Model.Contexts.ApplicationAnalysisContext appContext) =>
+        appContext.LibCpp2IlContext.PetitBridge?.ClassOffsets.MethodInfoKlass
+        ?? (appContext.Binary.is32Bit ? 0x10L : 0x20L);
+
+    public static long GetMethodRgctxOffset(Model.Contexts.ApplicationAnalysisContext appContext) =>
+        appContext.LibCpp2IlContext.PetitBridge?.ClassOffsets.MethodInfoRgctxData
+        ?? (appContext.Binary.is32Bit ? 0x1CL : 0x38L);
+
+    public static long GetVirtualInvokeMethodInfoOffset(Model.Contexts.ApplicationAnalysisContext appContext) =>
+        appContext.LibCpp2IlContext.PetitBridge?.ClassOffsets.VirtualInvokeMethodInfo
+        ?? (appContext.Binary.is32Bit ? 4L : 8L);
+
+    public static long GetVirtualInvokeMethodPtrOffset(Model.Contexts.ApplicationAnalysisContext appContext) =>
+        appContext.LibCpp2IlContext.PetitBridge?.ClassOffsets.VirtualInvokeMethodPtr
+        ?? 0L;
+
+    public static int GetVirtualInvokeDataSize(Model.Contexts.ApplicationAnalysisContext appContext) =>
+        appContext.LibCpp2IlContext.PetitBridge?.ClassOffsets.VirtualInvokeDataSize
+        ?? (appContext.Binary.is32Bit ? 8 : 16);
+
+    public static long GetDelegateInvokeImplOffset(Model.Contexts.ApplicationAnalysisContext appContext) =>
+        appContext.LibCpp2IlContext.PetitBridge?.ClassOffsets.DelegateInvokeImpl
+        ?? (appContext.Binary.is32Bit ? 4L : 8L) * 3;
+
+    public static long GetArrayLengthOffset(Model.Contexts.ApplicationAnalysisContext appContext) =>
+        appContext.LibCpp2IlContext.PetitBridge?.ClassOffsets.ArrayLength
+        ?? 3L * (appContext.Binary.is32Bit ? 4 : 8);
+
+    public static long GetArrayElementsOffset(Model.Contexts.ApplicationAnalysisContext appContext) =>
+        appContext.LibCpp2IlContext.PetitBridge?.ClassOffsets.ArrayElements
+        ?? 4L * (appContext.Binary.is32Bit ? 4 : 8);
+
     public class UsefulOffset(string name, uint offset, Type type, bool is32Bit)
     {
         public string name = name;

@@ -28,18 +28,27 @@ public static class MetadataInitGuardRemover
     private const long MethodRgctxOffset32 = 0x1C;
 
     public static void Run(MethodAnalysisContext method)
-        => Run(method.ControlFlowGraph!, method.AppContext.Binary.is32Bit ? InitialisedFlagOffset32 : InitialisedFlagOffset64);
+        => Run(method.ControlFlowGraph!, Il2CppClassUsefulOffsets.GetInitialisedFlagOffset(method.AppContext));
 
     // Rewrite any metadata init calls we didn't remove into movs.
     public static void RewriteUnguardedInits(MethodAnalysisContext method)
     {
         foreach (var instruction in method.ControlFlowGraph!.Instructions)
         {
-            if (instruction.OpCode != OpCode.Call || instruction.Operands is not [StringLiteral { Value: InitializeRuntimeMetadata or InitializeMethod }, var result, var handle, ..])
+            if (instruction.OpCode == OpCode.Call
+                && instruction.Operands is [StringLiteral { Value: InitializeRuntimeMetadata or InitializeMethod }, var result, var handle, ..])
+            {
+                instruction.OpCode = OpCode.Move;
+                instruction.SetOperands(result, handle);
                 continue;
+            }
 
-            instruction.OpCode = OpCode.Move;
-            instruction.SetOperands(result, handle);
+            if (instruction.OpCode == OpCode.CallVoid
+                && instruction.Operands is [StringLiteral { Value: InitializeMethod or InitializeRuntimeMetadata }, ..])
+            {
+                instruction.OpCode = OpCode.Nop;
+                instruction.SetOperands();
+            }
         }
     }
     
@@ -47,7 +56,7 @@ public static class MetadataInitGuardRemover
     public static void RunRgctx(MethodAnalysisContext method)
     {
         var cfg = method.ControlFlowGraph!;
-        var rgctxOffset = method.AppContext.Binary.is32Bit ? MethodRgctxOffset32 : MethodRgctxOffset64;
+        var rgctxOffset = Il2CppClassUsefulOffsets.GetMethodRgctxOffset(method.AppContext);
 
         var removedAny = false;
 
